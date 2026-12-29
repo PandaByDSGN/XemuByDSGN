@@ -235,44 +235,42 @@ TranslationBlock *inv_tb_htable_lookup(CPUState *cpu, TCGTBCPUState s)
 /**
  * tb_lookup:
  * @cpu: CPU that will execute the returned translation block
- * @pc: guest PC
- * @cs_base: arch-specific value associated with translation block
- * @flags: arch-specific translation block flags
- * @cflags: CF_* flags
+ * @s: current translation key, owned by the caller
  *
- * Look up a translation block inside the QHT using @pc, @cs_base, @flags and
- * @cflags. Uses @cpu's tb_jmp_cache. Might cause an exception, so have a
- * longjmp destination ready.
+ * Probe the per-CPU jump cache using the caller's snapshot. Only the
+ * fallback hash table lookup needs a by-value copy. The lookup may
+ * raise an exception, so have a longjmp destination ready.
  *
  * Returns: an existing translation block or NULL.
  */
-static inline TranslationBlock *tb_lookup(CPUState *cpu, TCGTBCPUState s)
+static inline TranslationBlock *tb_lookup(CPUState *cpu,
+                                          const TCGTBCPUState *s)
 {
     TranslationBlock *tb;
     CPUJumpCache *jc;
     uint32_t hash;
 
     /* we should never be trying to look up an INVALID tb */
-    tcg_debug_assert(!(s.cflags & CF_INVALID));
+    tcg_debug_assert(!(s->cflags & CF_INVALID));
 
-    hash = tb_jmp_cache_hash_func(s.pc);
+    hash = tb_jmp_cache_hash_func(s->pc);
     jc = cpu->tb_jmp_cache;
 
     tb = qatomic_read(&jc->array[hash].tb);
     if (likely(tb &&
-               jc->array[hash].pc == s.pc &&
-               tb->cs_base == s.cs_base &&
-               tb->flags == s.flags &&
-               tb_cflags(tb) == s.cflags)) {
+               jc->array[hash].pc == s->pc &&
+               tb->cs_base == s->cs_base &&
+               tb->flags == s->flags &&
+               tb_cflags(tb) == s->cflags)) {
         goto hit;
     }
 
-    tb = tb_htable_lookup(cpu, s);
+    tb = tb_htable_lookup(cpu, *s);
     if (tb == NULL) {
         return NULL;
     }
 
-    jc->array[hash].pc = s.pc;
+    jc->array[hash].pc = s->pc;
     qatomic_set(&jc->array[hash].tb, tb);
 
 hit:
@@ -280,7 +278,7 @@ hit:
      * As long as tb is not NULL, the contents are consistent.  Therefore,
      * the virtual PC has to match for non-CF_PCREL translations.
      */
-    assert((tb_cflags(tb) & CF_PCREL) || tb->pc == s.pc);
+    assert((tb_cflags(tb) & CF_PCREL) || tb->pc == s->pc);
     return tb;
 }
 
@@ -385,6 +383,50 @@ static inline bool check_for_breakpoints(CPUState *cpu, vaddr pc,
         check_for_breakpoints_slow(cpu, pc, cflags);
 }
 
+/* Keep the address of the hot lookup key out of the debug path. */
+static uint32_t __attribute__((noinline))
+lookup_breakpoints(CPUState *cpu, vaddr pc, uint32_t cflags)
+{
+    if (check_for_breakpoints_slow(cpu, pc, &cflags)) {
+        cpu_loop_exit(cpu);
+    }
+    return cflags;
+}
+
+static inline QEMU_ALWAYS_INLINE const void *
+lookup_finish(CPUState *cpu, TCGTBCPUState *s)
+{
+    TranslationBlock *tb;
+
+    s->cflags = curr_cflags(cpu);
+    if (unlikely(!QTAILQ_EMPTY(&cpu->breakpoints))) {
+        s->cflags = lookup_breakpoints(cpu, s->pc, s->cflags);
+    }
+
+    tb = tb_lookup(cpu, s);
+    if (tb == NULL) {
+        return tcg_code_gen_epilogue;
+    }
+
+    if (qemu_loglevel_mask(CPU_LOG_TB_CPU | CPU_LOG_EXEC)) {
+        log_cpu_exec(s->pc, cpu, tb);
+    }
+
+    return tb->tc.ptr;
+}
+
+#if defined(XBOX) && defined(CONFIG_SOFTMMU)
+/* An indirect structure return would otherwise force the common key
+ * into a caller-provided memory buffer. Keep that buffer local here. */
+static const void * __attribute__((noinline))
+helper_lookup_fallback(CPUState *cpu, TCGTBCPUState (*get_state)(CPUState *))
+{
+    TCGTBCPUState s = get_state(cpu);
+
+    return lookup_finish(cpu, &s);
+}
+#endif
+
 /**
  * helper_lookup_tb_ptr: quick check for next tb
  * @env: current cpu state
@@ -396,7 +438,6 @@ static inline bool check_for_breakpoints(CPUState *cpu, vaddr pc,
 const void *HELPER(lookup_tb_ptr)(CPUArchState *env)
 {
     CPUState *cpu = env_cpu(env);
-    TranslationBlock *tb;
 
     /*
      * By definition we've just finished a TB, so I/O is OK.
@@ -407,23 +448,18 @@ const void *HELPER(lookup_tb_ptr)(CPUArchState *env)
      */
     cpu->neg.can_do_io = true;
 
-    TCGTBCPUState s = cpu->cc->tcg_ops->get_tb_cpu_state(cpu);
-    s.cflags = curr_cflags(cpu);
+    TCGTBCPUState (*get_state)(CPUState *) = cpu->cc->tcg_ops->get_tb_cpu_state;
+    TCGTBCPUState s;
 
-    if (check_for_breakpoints(cpu, s.pc, &s.cflags)) {
-        cpu_loop_exit(cpu);
+#if defined(XBOX) && defined(CONFIG_SOFTMMU)
+    if (unlikely(get_state != x86_get_tb_cpu_state)) {
+        return helper_lookup_fallback(cpu, get_state);
     }
-
-    tb = tb_lookup(cpu, s);
-    if (tb == NULL) {
-        return tcg_code_gen_epilogue;
-    }
-
-    if (qemu_loglevel_mask(CPU_LOG_TB_CPU | CPU_LOG_EXEC)) {
-        log_cpu_exec(s.pc, cpu, tb);
-    }
-
-    return tb->tc.ptr;
+    s = x86_get_tb_cpu_state(cpu);
+#else
+    s = get_state(cpu);
+#endif
+    return lookup_finish(cpu, &s);
 }
 
 /* Return the current PC from CPU, which may be cached in TB. */
@@ -593,7 +629,7 @@ void cpu_exec_step_atomic(CPUState *cpu)
          * Any breakpoint for this insn will have been recognized earlier.
          */
 
-        tb = tb_lookup(cpu, s);
+        tb = tb_lookup(cpu, &s);
         if (tb == NULL) {
             mmap_lock();
             tb = tb_gen_code(cpu, s);
@@ -985,7 +1021,7 @@ cpu_exec_loop(CPUState *cpu, SyncClocks *sc)
                 break;
             }
 
-            tb = tb_lookup(cpu, s);
+            tb = tb_lookup(cpu, &s);
             if (tb == NULL) {
                 CPUJumpCache *jc;
                 uint32_t h;
