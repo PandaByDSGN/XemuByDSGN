@@ -598,6 +598,8 @@ float32 float32_round_to_int(float32, float_status *status);
 float32 float32_add(float32, float32, float_status *status);
 float32 float32_sub(float32, float32, float_status *status);
 float32 float32_mul(float32, float32, float_status *status);
+bool float32_mul4_try(float32 r[4], const float32 a[4], const float32 b[4],
+                     const float_status *s);
 float32 float32_div(float32, float32, float_status *status);
 float32 float32_rem(float32, float32, float_status *status);
 float32 float32_muladd(float32, float32, float32, int, float_status *status);

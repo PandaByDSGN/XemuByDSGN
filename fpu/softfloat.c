@@ -2166,6 +2166,53 @@ static double hard_f64_mul(double a, double b)
     return a * b;
 }
 
+/* Experimental x86_64-only batching; the scalar operations remain unchanged. */
+bool float32_mul4_try(float32 r[4], const float32 a[4], const float32 b[4],
+                     const float_status *s)
+{
+#if defined(__x86_64__) && !QEMU_NO_HARDFLOAT
+    typedef float f32x4 __attribute__((vector_size(16)));
+    union {
+        float32 s[4];
+        f32x4 h;
+    } ua, ub, ur;
+    uint32_t host_mxcsr;
+
+    if (!can_use_fpu(s)) {
+        return false;
+    }
+    __asm__ volatile ("stmxcsr %0" : "=m"(host_mxcsr));
+    if ((host_mxcsr & 0x7f80) != 0x1f80) {
+        return false;
+    }
+
+    memcpy(ua.s, a, sizeof(ua.s));
+    memcpy(ub.s, b, sizeof(ub.s));
+    for (int i = 0; i < 4; i++) {
+        if (!float32_is_zero_or_normal(ua.s[i]) ||
+            !float32_is_zero_or_normal(ub.s[i])) {
+            return false;
+        }
+    }
+
+    ur.h = ua.h * ub.h;
+    for (int i = 0; i < 4; i++) {
+        uint32_t mag = ur.s[i] & 0x7fffffff;
+
+        if (mag >= 0x7f800000 ||
+            (mag <= 0x00800000 &&
+             !(mag == 0 && (float32_is_zero(ua.s[i]) ||
+                            float32_is_zero(ub.s[i]))))) {
+            return false;
+        }
+    }
+    memcpy(r, ur.s, sizeof(ur.s));
+    return true;
+#else
+    return false;
+#endif
+}
+
 float32 QEMU_FLATTEN
 float32_mul(float32 a, float32 b, float_status *s)
 {
