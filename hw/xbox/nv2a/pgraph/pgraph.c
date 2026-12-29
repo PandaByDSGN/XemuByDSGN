@@ -329,6 +329,7 @@ static bool attempt_renderer_init(PGRAPHState *pg)
         return false;
     }
 
+    nv2a_profile_set_renderer(pg->renderer->type);
     return true;
 }
 
@@ -912,6 +913,7 @@ DEF_METHOD(NV097, FLIP_INCREMENT_WRITE)
         PG_GET_MASK(NV_PGRAPH_SURFACE, NV_PGRAPH_SURFACE_WRITE_3D);
 
     trace_nv2a_pgraph_flip_increment_write(old, new);
+    nv2a_profile_guest_flip();
     pg->frame_time++;
 }
 

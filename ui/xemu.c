@@ -53,6 +53,7 @@
 
 #include "hw/xbox/smbus.h" // For eject, drive tray
 #include "hw/xbox/nv2a/nv2a.h"
+#include "hw/xbox/nv2a/debug.h"
 #include "hw/xbox/nv2a/debug_gl.h"
 #include "ui/xemu-notifications.h"
 
@@ -884,6 +885,7 @@ static void gl_render_frame(struct xemu_console *scon)
 
     nv2a_release_framebuffer_surface();
 
+    nv2a_profile_present(true);
 #ifdef _WIN32
     if (win32_dxgi_present_is_active()) {
         win32_dxgi_present_end_frame(g_config.display.window.vsync);
@@ -900,6 +902,7 @@ static void gl_render_frame(struct xemu_console *scon)
 #else
     SDL_GL_SwapWindow(scon->real_window);
 #endif
+    nv2a_profile_present(false);
     ASSERT_NO_GL_ERROR();
 
     qatomic_set(&rendering, false);
@@ -1166,6 +1169,7 @@ static void display_init(DisplayState *ds, DisplayOptions *o)
     int i;
 
     assert(o->type == DISPLAY_TYPE_XEMU);
+    nv2a_profile_log_init();
     SDL_GL_MakeCurrent(m_window, m_context);
 
     gui_fullscreen = o->has_full_screen && o->full_screen;
@@ -1233,6 +1237,7 @@ static void display_finalize(void)
     }
 
     SDL_RemoveEventWatch(event_watch_callback, &scon_list[0]);
+    nv2a_profile_log_shutdown();
 #ifdef _WIN32
     win32_dxgi_present_cleanup();
 #endif

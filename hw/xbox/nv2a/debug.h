@@ -146,6 +146,13 @@ int nv2a_profile_get_counter_value(unsigned int cnt);
 void nv2a_profile_increment(void);
 void nv2a_profile_flip_stall(void);
 
+/* Opt-in developer telemetry, selected with XEMU_PERF_LOG at startup. */
+void nv2a_profile_log_init(void);
+void nv2a_profile_log_shutdown(void);
+void nv2a_profile_set_renderer(unsigned int renderer);
+void nv2a_profile_guest_flip(void);
+void nv2a_profile_present(bool begin);
+
 static inline void nv2a_profile_inc_counter(enum NV2A_PROF_COUNTERS_ENUM cnt)
 {
     g_nv2a_stats.frame_working.counters[cnt] += 1;
