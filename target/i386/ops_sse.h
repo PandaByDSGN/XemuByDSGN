@@ -527,7 +527,52 @@ void glue(helper_pshufhw, SUFFIX)(Reg *d, Reg *s, int order)
 
 SSE_HELPER_S(add, FPU_ADD)
 SSE_HELPER_S(sub, FPU_SUB)
+#if SHIFT == 1
+void helper_mulps_xmm(CPUX86State *env, Reg *d, Reg *v, Reg *s)
+{
+    float32 a[4], b[4], r[4];
+
+    if ((env->mxcsr & 0x1f80) == 0x1f80) {
+        for (int i = 0; i < 4; i++) {
+            a[i] = v->ZMM_S(i);
+            b[i] = s->ZMM_S(i);
+        }
+        if (float32_mul4_try(r, a, b, &env->sse_status)) {
+            for (int i = 0; i < 4; i++) {
+                d->ZMM_S(i) = r[i];
+            }
+            return;
+        }
+    }
+    for (int i = 0; i < 4; i++) {
+        d->ZMM_S(i) = float32_mul(v->ZMM_S(i), s->ZMM_S(i),
+                                &env->sse_status);
+    }
+}
+
+void helper_mulpd_xmm(CPUX86State *env, Reg *d, Reg *v, Reg *s)
+{
+    for (int i = 0; i < 2; i++) {
+        d->ZMM_D(i) = float64_mul(v->ZMM_D(i), s->ZMM_D(i), &env->sse_status);
+    }
+}
+
+void helper_mulss(CPUX86State *env, Reg *d, Reg *v, Reg *s)
+{
+    d->ZMM_S(0) = float32_mul(v->ZMM_S(0), s->ZMM_S(0), &env->sse_status);
+    for (int i = 1; i < 4; i++) {
+        d->ZMM_L(i) = v->ZMM_L(i);
+    }
+}
+
+void helper_mulsd(CPUX86State *env, Reg *d, Reg *v, Reg *s)
+{
+    d->ZMM_D(0) = float64_mul(v->ZMM_D(0), s->ZMM_D(0), &env->sse_status);
+    d->ZMM_Q(1) = v->ZMM_Q(1);
+}
+#else
 SSE_HELPER_S(mul, FPU_MUL)
+#endif
 SSE_HELPER_S(div, FPU_DIV)
 SSE_HELPER_S(min, FPU_MIN)
 SSE_HELPER_S(max, FPU_MAX)
