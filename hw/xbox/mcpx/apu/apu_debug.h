@@ -91,11 +91,26 @@ struct McpxApuDebug
     bool gp_realtime, ep_realtime;
 };
 
+typedef struct McpxApuRuntimeSettings {
+    int monitor;
+    bool gp_realtime;
+    bool ep_realtime;
+    bool gp_jit;
+    bool ep_jit;
+    bool gp_available;
+    bool ep_available;
+    bool output_available;
+    int voice_workers;
+    int isolated_voice;
+    uint64_t muted_voices[4];
+} McpxApuRuntimeSettings;
+
 #ifdef __cplusplus
 extern "C" {
 #endif
 
 const struct McpxApuDebug *mcpx_apu_get_debug_info(void);
+bool mcpx_apu_try_get_runtime_settings(McpxApuRuntimeSettings *settings);
 McpxApuDebugMonitorPoint mcpx_apu_debug_get_monitor(void);
 void mcpx_apu_debug_set_monitor(McpxApuDebugMonitorPoint monitor);
 void mcpx_apu_debug_isolate_voice(uint16_t v);

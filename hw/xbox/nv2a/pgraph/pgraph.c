@@ -428,6 +428,31 @@ unsigned int nv2a_get_surface_scale_factor(void)
     return s;
 }
 
+bool nv2a_try_get_runtime_settings(NV2ARuntimeSettings *settings)
+{
+    NV2AState *d = g_nv2a;
+    if (!d || qemu_mutex_trylock(&d->pgraph.renderer_lock)) {
+        return false;
+    }
+    PGRAPHState *pg = &d->pgraph;
+    if (qemu_mutex_trylock(&pg->lock)) {
+        qemu_mutex_unlock(&pg->renderer_lock);
+        return false;
+    }
+
+    bool available = pg->renderer != NULL;
+    if (available) {
+        memset(settings, 0, sizeof(*settings));
+        settings->renderer = pg->renderer->type;
+        settings->surface_scale = pg->surface_scale_factor;
+        settings->has_surface_scale =
+            pg->renderer->ops.get_surface_scale_factor != NULL;
+    }
+    qemu_mutex_unlock(&pg->lock);
+    qemu_mutex_unlock(&pg->renderer_lock);
+    return available;
+}
+
 #define METHOD_ADDR(gclass, name) \
     gclass ## _ ## name
 #define METHOD_ADDR_TO_INDEX(x) ((x)>>2)

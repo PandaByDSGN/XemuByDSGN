@@ -33,6 +33,7 @@
 
 #include "actions.hh"
 #include "common.hh"
+#include "../xemu-settings-log.h"
 #include "xemu-hud.h"
 #include "misc.hh"
 #include "gl-helpers.hh"
@@ -329,7 +330,19 @@ void xemu_hud_render()
 
     if (g_vsync != g_config.display.window.vsync) {
         g_vsync = g_config.display.window.vsync;
+        bool logging = xemu_settings_log_enabled();
+        if (logging) {
+            xemu_main_loop_lock();
+            xemu_settings_log_request("display.window.vsync",
+                                      g_vsync ? "true" : "false");
+            xemu_main_loop_unlock();
+        }
         SDL_GL_SetSwapInterval(g_vsync ? 1 : 0);
+        if (logging) {
+            xemu_main_loop_lock();
+            xemu_settings_log_observe(true);
+            xemu_main_loop_unlock();
+        }
     }
 
     if (g_screenshot_pending) {

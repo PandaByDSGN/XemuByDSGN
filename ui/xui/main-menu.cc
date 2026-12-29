@@ -34,6 +34,7 @@
 #include "../xemu-input.h"
 #include "../xemu-notifications.h"
 #include "../xemu-settings.h"
+#include "../xemu-settings-log.h"
 #include "../xemu-monitor.h"
 #include "../xemu-version.h"
 #include "../xemu-net.h"
@@ -740,14 +741,17 @@ void MainMenuInputView::PopulateTableController(ControllerState *state)
 void MainMenuDisplayView::Draw()
 {
     SectionTitle("Renderer");
-    ChevronCombo("Backend", &g_config.display.renderer,
+    if (ChevronCombo("Backend", &g_config.display.renderer,
                  "Null\0"
                  "OpenGL\0"
 #ifdef CONFIG_VULKAN
                  "Vulkan\0"
 #endif
                  ,
-                 "Select desired renderer implementation");
+                 "Select desired renderer implementation")) {
+        xemu_settings_log_request("display.renderer",
+                                 std::to_string(g_config.display.renderer).c_str());
+    }
     int rendering_scale = nv2a_get_surface_scale_factor() - 1;
     if (ChevronCombo("Internal resolution scale", &rendering_scale,
                      "1x\0"
@@ -761,6 +765,8 @@ void MainMenuDisplayView::Draw()
                      "9x\0"
                      "10x\0",
                      "Increase surface scaling factor for higher quality")) {
+        xemu_settings_log_request("display.quality.surface_scale",
+                                 std::to_string(rendering_scale + 1).c_str());
         nv2a_set_surface_scale_factor(rendering_scale+1);
     }
 

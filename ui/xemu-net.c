@@ -201,3 +201,15 @@ int xemu_net_is_enabled(void)
     g_config.net.enable = (nc != NULL);
     return g_config.net.enable;
 }
+
+void xemu_net_get_runtime_settings(XemuNetRuntimeSettings *settings)
+{
+    memset(settings, 0, sizeof(*settings));
+    NetClientState *nc = qemu_find_netdev(id);
+    if (nc) {
+        settings->enabled = true;
+        settings->driver = nc->info->type;
+        settings->link_down = nc->link_down;
+        g_strlcpy(settings->info, nc->info_str, sizeof(settings->info));
+    }
+}

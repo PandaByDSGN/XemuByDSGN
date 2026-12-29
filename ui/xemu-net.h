@@ -22,6 +22,15 @@
 #ifndef XEMU_NETWORK_H
 #define XEMU_NETWORK_H
 
+#include <stdbool.h>
+
+typedef struct XemuNetRuntimeSettings {
+    bool enabled;
+    int driver;
+    int link_down;
+    char info[256];
+} XemuNetRuntimeSettings;
+
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -29,6 +38,7 @@ extern "C" {
 void xemu_net_enable(void);
 void xemu_net_disable(void);
 int xemu_net_is_enabled(void);
+void xemu_net_get_runtime_settings(XemuNetRuntimeSettings *settings);
 
 #ifdef __cplusplus
 }

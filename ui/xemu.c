@@ -45,6 +45,7 @@
 #include "xui/xemu-hud.h"
 #include "xemu-input.h"
 #include "xemu-settings.h"
+#include "xemu-settings-log.h"
 #include "xemu-snapshots.h"
 #include "xemu-version.h"
 #include "xemu-os-utils.h"
@@ -78,6 +79,11 @@
 
 uint64_t vblank_interval_ns = 16666666LL;
 bool use_vblank_timer_thread = true;
+
+int64_t xemu_settings_log_timestamp_ns(void)
+{
+    return qemu_clock_get_ns(QEMU_CLOCK_REALTIME);
+}
 
 struct xemu_console {
     DisplayChangeListener dcl;
@@ -288,6 +294,7 @@ static void send_mouse_event(struct xemu_console *scon, int dx, int dy,
 
 static void set_full_screen(struct xemu_console *scon, bool set)
 {
+    xemu_settings_log_request("window.fullscreen", set ? "true" : "false");
     gui_fullscreen = set;
 
     if (gui_fullscreen) {
@@ -874,6 +881,7 @@ static void gl_render_frame(struct xemu_console *scon)
      */
     xemu_main_loop_lock();
     xemu_hud_update();
+    xemu_settings_log_observe(true);
     xemu_main_loop_unlock();
 
     xemu_hud_render();
@@ -992,11 +1000,13 @@ static void poll_events(struct xemu_console *scon)
             break;
         }
 
+        xemu_settings_log_observe(true);
         xemu_main_loop_unlock();
     }
 
     xemu_main_loop_lock();
     xemu_input_update_controllers();
+    xemu_settings_log_observe(true);
     xemu_main_loop_unlock();
 }
 
@@ -1237,6 +1247,7 @@ static void display_finalize(void)
     }
 
     SDL_RemoveEventWatch(event_watch_callback, &scon_list[0]);
+    xemu_settings_log_shutdown();
     nv2a_profile_log_shutdown();
 #ifdef _WIN32
     win32_dxgi_present_cleanup();
@@ -1386,7 +1397,9 @@ int main(int argc, char **argv)
         }
     }
 
-    if (!xemu_settings_load()) {
+    bool settings_loaded = xemu_settings_load();
+    xemu_settings_log_init();
+    if (!settings_loaded) {
         const char *err_msg = xemu_settings_get_error_message();
         fprintf(stderr, "%s", err_msg);
         SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR,
@@ -1413,8 +1426,10 @@ int main(int argc, char **argv)
 
     gui_grab = 0;
     if (gui_fullscreen) {
+        xemu_main_loop_lock();
         grab_start(0);
         set_full_screen(&scon_list[0], gui_fullscreen);
+        xemu_main_loop_unlock();
     }
 
     /*

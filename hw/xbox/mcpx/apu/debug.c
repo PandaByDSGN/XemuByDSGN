@@ -20,6 +20,7 @@
  */
 
 #include "apu_int.h"
+#include "dsp/dsp_internal.h"
 
 struct McpxApuDebug g_dbg, g_dbg_cache;
 int g_dbg_voice_monitor = -1;
@@ -28,6 +29,30 @@ uint64_t g_dbg_muted_voices[4];
 const struct McpxApuDebug *mcpx_apu_get_debug_info(void)
 {
     return &g_dbg_cache;
+}
+
+bool mcpx_apu_try_get_runtime_settings(McpxApuRuntimeSettings *settings)
+{
+    MCPXAPUState *d = g_state;
+    if (!d || qemu_mutex_trylock(&d->lock)) {
+        return false;
+    }
+
+    memset(settings, 0, sizeof(*settings));
+    settings->monitor = d->monitor.point;
+    settings->gp_realtime = d->gp.realtime;
+    settings->ep_realtime = d->ep.realtime;
+    settings->gp_jit = d->gp.dsp && d->gp.dsp->ops == &jit_dsp_ops;
+    settings->ep_jit = d->ep.dsp && d->ep.dsp->ops == &jit_dsp_ops;
+    settings->gp_available = d->gp.dsp != NULL;
+    settings->ep_available = d->ep.dsp != NULL;
+    settings->output_available = d->monitor.stream != NULL;
+    settings->voice_workers = d->vp.voice_work_dispatch.num_workers;
+    settings->isolated_voice = g_dbg_voice_monitor;
+    memcpy(settings->muted_voices, g_dbg_muted_voices,
+           sizeof(settings->muted_voices));
+    qemu_mutex_unlock(&d->lock);
+    return true;
 }
 
 void mcpx_debug_begin_frame(void)

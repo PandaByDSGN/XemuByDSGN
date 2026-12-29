@@ -33,11 +33,117 @@
 
 #include "xemu-controllers.h"
 #include "xemu-settings.h"
+#include "xemu-settings-log.h"
 
 #define DEFINE_CONFIG_TREE
 #include "xemu-config.h"
 
 struct config g_config;
+
+static std::unique_ptr<CNode> log_config_tree;
+
+static bool settings_log_equal(const CNode &node, const void *base)
+{
+    const uint8_t *p = (const uint8_t *)base + node.serialized.offset;
+    switch (node.type) {
+    case Array: {
+        int count = *(const int *)((const uint8_t *)base +
+                                  node.serialized.count_offset);
+        if (count < 0 || (size_t)count != node.children.size()) {
+            return false;
+        }
+        const uint8_t *items = *(const uint8_t *const *)p;
+        for (int i = 0; i < count; i++) {
+            if (!settings_log_equal(node.children[i],
+                                    items + i * node.serialized.size)) {
+                return false;
+            }
+        }
+        return true;
+    }
+    case Boolean: return node.data.boolean.val == *(const bool *)p;
+    case Enum: return node.data_enum.val == *(const int *)p;
+    case Integer: return node.data.integer.val == *(const int *)p;
+    case Number:
+        return memcmp(&node.data.number.val, p, sizeof(float)) == 0;
+    case String: {
+        const char *s = *(const char *const *)p;
+        return s && node.string.val == s;
+    }
+    case Table:
+        for (const auto &child : node.children) {
+            if (!settings_log_equal(child, base)) {
+                return false;
+            }
+        }
+        return true;
+    }
+    g_assert_not_reached();
+}
+
+static nlohmann::json settings_log_json(const CNode &node, bool defaults,
+                                       const std::string &path = "")
+{
+    using nlohmann::json;
+    switch (node.type) {
+    case Array: {
+        json result = json::array();
+        if (!defaults) {
+            for (const auto &child : node.children) {
+                result.push_back(settings_log_json(child, false, path + "[]"));
+            }
+        }
+        return result;
+    }
+    case Boolean:
+        return defaults ? node.data.boolean.default_val : node.data.boolean.val;
+    case Enum: {
+        int value = defaults ? node.data_enum.default_val : node.data_enum.val;
+        return {{"value", value},
+                {"name", value >= 0 && (size_t)value < node.data_enum.values.size()
+                             ? json(node.data_enum.values[value]) : json(nullptr)}};
+    }
+    case Integer:
+        return defaults ? node.data.integer.default_val : node.data.integer.val;
+    case Number:
+        return defaults ? node.data.number.default_val : node.data.number.val;
+    case String: {
+        const auto &value = defaults ? node.string.default_val : node.string.val;
+        if (path == "general.user_token") {
+            g_autofree char *digest = g_compute_checksum_for_string(
+                G_CHECKSUM_SHA256, value.c_str(), value.size());
+            return {{"redacted", true}, {"present", !value.empty()},
+                    {"sha256", digest}};
+        }
+        return value;
+    }
+    case Table: {
+        json result = json::object();
+        for (const auto &child : node.children) {
+            result[child.name] = settings_log_json(
+                child, defaults, path.empty() ? child.name : path + "." + child.name);
+        }
+        return result;
+    }
+    }
+    g_assert_not_reached();
+}
+
+nlohmann::json xemu_settings_log_capture(bool defaults, bool force)
+{
+    if (defaults) {
+        return settings_log_json(config_tree, true);
+    }
+    if (!log_config_tree) {
+        log_config_tree = std::make_unique<CNode>(config_tree);
+        force = true;
+    }
+    if (!force && settings_log_equal(*log_config_tree, &g_config)) {
+        return nullptr;
+    }
+    log_config_tree->update_from_struct(&g_config);
+    return settings_log_json(*log_config_tree, false);
+}
 
 static const char *filename = "xemu.toml";
 static const char *settings_path;
