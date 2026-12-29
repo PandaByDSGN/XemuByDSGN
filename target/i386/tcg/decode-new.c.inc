@@ -2522,6 +2522,23 @@ illegal:
     return false;
 }
 
+static bool is_xmm_move_load(DisasContext *s, const X86DecodedInsn *decode)
+{
+#ifdef XBOX
+    const X86DecodedOp *dst = &decode->op[0];
+    const X86DecodedOp *src = &decode->op[2];
+
+    /* Legacy MOVAPS and MOVUPS, full-width memory source only. */
+    return decode->e.gen == gen_MOVDQ && src->has_ea && !dst->has_ea &&
+           !(s->prefix & (PREFIX_VEX | PREFIX_DATA |
+                          PREFIX_REPZ | PREFIX_REPNZ)) &&
+           src->unit == X86_OP_SSE && dst->unit == X86_OP_SSE &&
+           src->ot == MO_128 && dst->ot == MO_128;
+#else
+    return false;
+#endif
+}
+
 /*
  * Convert one instruction. s->base.is_jmp is set if the translation must
  * be stopped.
@@ -2865,8 +2882,15 @@ static void disas_insn(DisasContext *s, CPUState *cpu)
             compute_xmm_offset(&decode.op[0]);
         }
         gen_load(s, &decode, 1, s->T0);
-        gen_load(s, &decode, 2, s->T1);
-        decode.e.gen(s, &decode);
+        if (is_xmm_move_load(s, &decode)) {
+            /* Commit only after the complete faultable 128-bit load. */
+            bool aligned = sse_needs_alignment(s, &decode, MO_128);
+
+            gen_ldo_env_A0(s, decode.op[0].offset, aligned);
+        } else {
+            gen_load(s, &decode, 2, s->T1);
+            decode.e.gen(s, &decode);
+        }
         gen_writeback(s, &decode, 0, s->T0);
     }
 
